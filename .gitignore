@@ -1,0 +1,18 @@
+# n8n data lives in the Docker volume `n8n_data`, NOT in this folder — nothing to ignore there.
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*~
+
+# Logs / env (in case you add any later)
+*.log
+.env
+.env.*
