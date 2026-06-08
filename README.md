@@ -218,6 +218,61 @@ n8n exposes these to the workflow as `$json.body.name`, `$json.body.type`, etc.
 
 ---
 
+## Production hardening (optional)
+
+The base workflow is unauthenticated and local-only — fine for testing. Two optional
+upgrades make it production-ready. **The tunnel and the auth are both free; only a custom
+domain (optional) costs anything.**
+
+### 1. Secure the webhook (Header Auth)
+
+By default, anyone who knows the URL can POST leads (Groq cost + junk rows + junk alerts).
+Require a secret header:
+
+1. **Webhook** node → **Authentication** → **Header Auth**.
+2. **+ Create new credential** (Header Auth): **Name** = `X-OSC-Token`, **Value** = a strong
+   secret you generate, e.g. `openssl rand -hex 24`. Save, then **Save/Publish** the workflow.
+3. Every caller must now send that header — without it the webhook returns **403**:
+
+   ```bash
+   curl -X POST http://localhost:5678/webhook/osc-lead \
+     -H "Content-Type: application/json" \
+     -H "X-OSC-Token: YOUR_SECRET" \
+     -d '{"name":"Aarti Designs","type":"interior designer","area":"Jubilee Hills","contact":"+91 90000 00000","notes":"renovating 2 villas"}'
+   ```
+
+> Keep the secret out of git — store it in your lead source's config, not in this repo.
+
+### 2. Reach it from the internet (cloudflared)
+
+`localhost:5678` only works on the machine running n8n. To accept leads from a website form,
+phone/IVR, or another app, expose it:
+
+- **Quick tunnel — $0, ephemeral URL** (great for demos/testing):
+
+  ```bash
+  cloudflared tunnel --url http://localhost:5678
+  ```
+  Prints a public `https://<random>.trycloudflare.com`; your public webhook is then
+  `https://<random>.trycloudflare.com/webhook/osc-lead`. The URL changes on every restart.
+
+- **Permanent tunnel — stable URL.** Needs a Cloudflare-managed domain:
+  `cloudflared tunnel login` → `cloudflared tunnel create osc` → route DNS to a hostname
+  (e.g. `webhook.yourdomain.com`) → run as a service. **Free** if you already own a domain
+  (point its nameservers at Cloudflare); **~$10/year** if you register a new one
+  (Cloudflare Registrar, sold at cost).
+
+- **Free stable-URL alternative without a domain:** [Tailscale Funnel](https://tailscale.com/kb/1223/funnel).
+
+### Cost summary
+
+| Item | Cost |
+|------|------|
+| n8n (self-hosted) · Groq free tier · Cloudflare account + DNS + Tunnel · Header Auth | **$0** |
+| New custom domain for a permanent URL (optional) | **~$10/year** — only if you don't already own one |
+
+---
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -228,6 +283,8 @@ n8n exposes these to the workflow as `$json.body.name`, `$json.body.type`, etc.
 | Google OAuth redirect error | Add `http://localhost:5678/rest/oauth2-credential/callback` as an authorized redirect URI in Google Cloud. |
 | No email on hot leads | Check the SMTP credential, and that the IF node received `classification = "hot"` (inspect the Code node output). |
 | Node shows version warning | Open it and re-select the operation — wiring is preserved. |
+| Webhook returns **403** | Header Auth is enabled — send the matching header (e.g. `X-OSC-Token: …`) with the request. |
+| Webhook **404** when opened in a browser | The webhook is **POST-only**; a browser visit is a GET. Trigger it with a POST (curl / app / form). |
 
 ---
 
