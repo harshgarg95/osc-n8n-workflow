@@ -20,6 +20,46 @@
     },
     {
       "parameters": {
+        "method": "GET",
+        "url": "https://api.groq.com/openai/v1/models",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "88888888-8888-4888-8888-888888888888",
+      "name": "List Groq Models",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_YOUR_GROQ_CREDENTIAL",
+          "name": "Groq"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Choose a chat model Groq is serving RIGHT NOW.\n//\n// Pinning a model is what broke this workflow: llama-3.3-70b-versatile was\n// retired and every run 404'd. Preference order is honoured when available, and\n// if the catalogue call itself failed we fall back to a static default rather\n// than stopping the run.\nconst PREFERRED = [\n  'llama-3.3-70b-versatile',\n  'llama-3.1-70b-versatile',\n  'openai/gpt-oss-120b',\n  'qwen/qwen3.8-27b',\n  'qwen/qwen3.6-27b',\n  'openai/gpt-oss-20b',\n  'llama-3.1-8b-instant'\n];\nconst RESERVE = [\n  'llama-3.1-8b-instant',\n  'openai/gpt-oss-20b',\n  'qwen/qwen3.6-27b',\n  'openai/gpt-oss-120b'\n];\n// Models on the same endpoint that cannot serve chat completions.\nconst NON_CHAT = ['whisper', 'orpheus', 'prompt-guard', 'tts', 'embed', 'safeguard'];\nconst STATIC_PRIMARY = 'openai/gpt-oss-120b';\nconst STATIC_RESERVE = 'openai/gpt-oss-20b';\n\nconst res = $input.first().json;\nlet catalogue = [];\ntry {\n  const rows = (res && res.data) || [];\n  catalogue = rows\n    .map(m => m && m.id)\n    .filter(id => id && !NON_CHAT.some(p => String(id).toLowerCase().includes(p)));\n} catch (err) {\n  catalogue = [];\n}\n\nfunction pick(prefs, exclude) {\n  for (const p of prefs) if (catalogue.includes(p) && p !== exclude) return p;\n  for (const c of catalogue) if (c !== exclude) return c;   // unknown-but-live beats nothing\n  return '';\n}\n\nconst model = pick(PREFERRED, '') || STATIC_PRIMARY;\nlet fallback_model = pick(RESERVE, model);\nif (!fallback_model) fallback_model = (model === STATIC_RESERVE) ? STATIC_PRIMARY : STATIC_RESERVE;\n\nreturn [{ json: {\n  model,\n  fallback_model,\n  catalogue_size: catalogue.length,\n  resolved_from: catalogue.length ? 'live catalogue' : 'static default (catalogue unreachable)'\n}}];"
+      },
+      "id": "99999999-9999-4999-8999-999999999999",
+      "name": "Pick Live Model",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
         "method": "POST",
         "url": "https://api.groq.com/openai/v1/chat/completions",
         "authentication": "genericCredentialType",
@@ -35,7 +75,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"model\": \"llama-3.3-70b-versatile\",\n  \"temperature\": 0.2,\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    { \"role\": \"system\", \"content\": \"You are a lead-qualification assistant for an interior-products supplier that sells plywood, laminates and WPC boards. Classify each inbound lead as \\\"hot\\\", \\\"warm\\\", or \\\"cold\\\". hot = strong buying intent, a large or imminent project, or a decision-maker ready to transact. warm = genuine interest but early-stage, smaller, or needs nurturing. cold = poor fit, vague, or just browsing. Reply with ONLY a JSON object of the form {\\\"classification\\\": \\\"hot|warm|cold\\\", \\\"note\\\": \\\"one short sentence giving the reason and the suggested next action\\\"}.\" },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify(\"Lead details — Name: \" + ($json.body.name || \"\") + \"; Business type: \" + ($json.body.type || \"\") + \"; Area: \" + ($json.body.area || \"\") + \"; Contact: \" + ($json.body.contact || \"\") + \"; Notes: \" + ($json.body.notes || \"\")) }} }\n  ]\n}",
+        "jsonBody": "={\n  \"model\": \"{{ $json.model }}\",\n  \"temperature\": 0.2,\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    { \"role\": \"system\", \"content\": \"You are a lead-qualification assistant for an interior-products supplier that sells plywood, laminates and WPC boards. Classify each inbound lead as \\\"hot\\\", \\\"warm\\\", or \\\"cold\\\". hot = strong buying intent, a large or imminent project, or a decision-maker ready to transact. warm = genuine interest but early-stage, smaller, or needs nurturing. cold = poor fit, vague, or just browsing. Reply with ONLY a JSON object of the form {\\\"classification\\\": \\\"hot|warm|cold\\\", \\\"note\\\": \\\"one short sentence giving the reason and the suggested next action\\\"}.\" },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify(\"Lead details — Name: \" + ($('Webhook').first().json.body.name || \"\") + \"; Business type: \" + ($('Webhook').first().json.body.type || \"\") + \"; Area: \" + ($('Webhook').first().json.body.area || \"\") + \"; Contact: \" + ($('Webhook').first().json.body.contact || \"\") + \"; Notes: \" + ($('Webhook').first().json.body.notes || \"\")) }} }\n  ]\n}",
         "options": {}
       },
       "id": "22222222-2222-4222-8222-222222222222",
@@ -43,9 +83,13 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        520,
+        900,
         300
       ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
       "credentials": {
         "httpHeaderAuth": {
           "id": "REPLACE_WITH_YOUR_GROQ_CREDENTIAL",
@@ -55,14 +99,53 @@
     },
     {
       "parameters": {
-        "jsCode": "// Parse Groq's JSON classification and merge it with the original lead.\nconst res = $input.first().json;\n\nlet classification = 'unclassified';\nlet note = '';\n\ntry {\n  let content = (res.choices && res.choices[0] && res.choices[0].message)\n    ? res.choices[0].message.content\n    : '{}';\n  content = String(content).trim();\n  // Be tolerant: pull out the JSON object even if code fences or prose slipped in.\n  const start = content.indexOf('{');\n  const end = content.lastIndexOf('}');\n  if (start !== -1 && end !== -1 && end > start) {\n    content = content.slice(start, end + 1);\n  }\n  const parsed = JSON.parse(content);\n  classification = String(parsed.classification || 'unclassified').toLowerCase().trim();\n  note = String(parsed.note || '');\n} catch (err) {\n  classification = 'unclassified';\n  note = 'Could not parse Groq response: ' + err.message;\n}\n\n// The original lead arrived on the Webhook node (POST body).\nconst lead = ($('Webhook').first().json.body) || {};\n\nreturn [{\n  json: {\n    timestamp: new Date().toISOString(),\n    name: lead.name || '',\n    type: lead.type || '',\n    area: lead.area || '',\n    contact: lead.contact || '',\n    classification: classification,\n    note: note\n  }\n}];"
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"{{ $('Pick Live Model').first().json.fallback_model }}\",\n  \"temperature\": 0.2,\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    { \"role\": \"system\", \"content\": \"You are a lead-qualification assistant for an interior-products supplier that sells plywood, laminates and WPC boards. Classify each inbound lead as \\\"hot\\\", \\\"warm\\\", or \\\"cold\\\". hot = strong buying intent, a large or imminent project, or a decision-maker ready to transact. warm = genuine interest but early-stage, smaller, or needs nurturing. cold = poor fit, vague, or just browsing. Reply with ONLY a JSON object of the form {\\\"classification\\\": \\\"hot|warm|cold\\\", \\\"note\\\": \\\"one short sentence giving the reason and the suggested next action\\\"}.\" },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify(\"Lead details — Name: \" + ($('Webhook').first().json.body.name || \"\") + \"; Business type: \" + ($('Webhook').first().json.body.type || \"\") + \"; Area: \" + ($('Webhook').first().json.body.area || \"\") + \"; Contact: \" + ($('Webhook').first().json.body.contact || \"\") + \"; Notes: \" + ($('Webhook').first().json.body.notes || \"\")) }} }\n  ]\n}",
+        "options": {}
+      },
+      "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "name": "Classify (Reserve Model)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        460
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_YOUR_GROQ_CREDENTIAL",
+          "name": "Groq"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Groq's JSON classification and merge it with the original lead.\nconst res = $input.first().json;\n\nlet classification = 'unclassified';\nlet note = '';\n\ntry {\n  let content = (res.choices && res.choices[0] && res.choices[0].message)\n    ? res.choices[0].message.content\n    : '{}';\n  content = String(content).trim();\n  // Be tolerant: pull out the JSON object even if code fences or prose slipped in.\n  const start = content.indexOf('{');\n  const end = content.lastIndexOf('}');\n  if (start !== -1 && end !== -1 && end > start) {\n    content = content.slice(start, end + 1);\n  }\n  const parsed = JSON.parse(content);\n  classification = String(parsed.classification || 'unclassified').toLowerCase().trim();\n  note = String(parsed.note || '');\n} catch (err) {\n  classification = 'unclassified';\n  note = 'Could not parse Groq response: ' + err.message;\n}\n\n// If BOTH the primary and reserve model failed, the item reaching us is the\n// HTTP error rather than a completion. Say so plainly -- an unexplained\n// \"unclassified\" row is what made the 404 hard to spot in the first place.\nif (classification === 'unclassified' && res && res.error) {\n  const e = res.error;\n  note = 'Groq request failed (' + (e.code || e.type || 'error') + '): ' +\n         (e.message || JSON.stringify(e));\n}\n// Report the model that ACTUALLY answered, not the one we first tried. Groq\n// echoes it back on the completion, so when the reserve node rescues a 404 the\n// logged row names the reserve model rather than the dead one.\nconst resolver = ($('Pick Live Model').first().json) || {};\nconst modelUsed = {\n  model: (res && res.model) || resolver.model || '',\n  resolved_from: resolver.resolved_from || '',\n  attempted: resolver.model || '',\n};\nmodelUsed.used_reserve = Boolean(modelUsed.model && modelUsed.attempted &&\n                                 modelUsed.model !== modelUsed.attempted);\n\n// The original lead arrived on the Webhook node (POST body).\nconst lead = ($('Webhook').first().json.body) || {};\n\nreturn [{\n  json: {\n    timestamp: new Date().toISOString(),\n    name: lead.name || '',\n    type: lead.type || '',\n    area: lead.area || '',\n    contact: lead.contact || '',\n    classification: classification,\n    note: note,\n    model: modelUsed.model || '',\n    model_source: modelUsed.resolved_from || '',\n    used_reserve_model: modelUsed.used_reserve || false\n  }\n}];"
       },
       "id": "33333333-3333-4333-8333-333333333333",
       "name": "Parse Classification",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        800,
+        1340,
         300
       ]
     },
@@ -94,7 +177,7 @@
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        1080,
+        1560,
         300
       ],
       "credentials": {
@@ -133,7 +216,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1360,
+        1780,
         300
       ]
     },
@@ -151,7 +234,7 @@
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
       "position": [
-        1640,
+        2000,
         200
       ],
       "credentials": {
@@ -167,6 +250,28 @@
       "main": [
         [
           {
+            "node": "List Groq Models",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Groq Models": {
+      "main": [
+        [
+          {
+            "node": "Pick Live Model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Live Model": {
+      "main": [
+        [
+          {
             "node": "Classify Lead (Groq)",
             "type": "main",
             "index": 0
@@ -175,6 +280,24 @@
       ]
     },
     "Classify Lead (Groq)": {
+      "main": [
+        [
+          {
+            "node": "Parse Classification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify (Reserve Model)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify (Reserve Model)": {
       "main": [
         [
           {

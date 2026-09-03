@@ -20,7 +20,7 @@ POST {name, type, area, contact, notes}
         │
         ▼
 ┌────────────────────┐
-│ 2. HTTP Request    │  → Groq (llama-3.3-70b-versatile), classify hot/warm/cold,
+│ 2. HTTP Request    │  → Groq (model resolved at runtime), classify hot/warm/cold,
 │    "Classify Lead" │    returns JSON {classification, note}
 └────────────────────┘
         │
@@ -50,16 +50,34 @@ Every lead lands in the sheet; only **hot** leads also trigger an email.
 
 ---
 
-## ⚠️ One change from the original spec: the Groq model
+## The Groq model is resolved at runtime, not pinned
 
-The brief asked for `llama-3.1-70b-versatile`. **Groq has decommissioned that model** —
-calls to it now fail with `model_decommissioned` (HTTP 400). This workflow uses the drop-in
-70B replacement **`llama-3.3-70b-versatile`** on the same `…/openai/v1/chat/completions`
-endpoint, so it actually runs.
+**Do not hardcode a model here.** Groq retires models on a rolling basis and a pinned dead
+model 404s every single execution, silently, until someone notices leads stopped arriving.
+It has already happened twice on this workflow: the brief's `llama-3.1-70b-versatile` was
+decommissioned, then its replacement `llama-3.3-70b-versatile` was delisted too — along with
+the whole Llama family on this account.
 
-If Groq ever retires 3.3 too, edit the `model` field in the **Classify Lead (Groq)** node's
-JSON body (or change one line in `_generate.js` and re-run `node _generate.js`), then re-import.
-You can check live model IDs at `GET https://api.groq.com/openai/v1/models`.
+So the workflow now asks Groq what it actually serves:
+
+1. **List Groq Models** — `GET /openai/v1/models`. Non-fatal: if it fails (retried 3x), the
+   run continues on a static default rather than stopping.
+2. **Pick Live Model** — filters out models that can't do chat completions (whisper,
+   prompt-guard, TTS, embeddings) and picks the best available from a preference list,
+   keeping a second as reserve.
+3. **Classify Lead (Groq)** — uses `{{ $json.model }}`. Retries 3x for transient 5xx and
+   timeouts; anything still failing (a 404 for a retired model, a persistent 5xx) leaves on
+   the node's **error output**.
+4. **Classify (Reserve Model)** — retries once on the reserve model.
+5. **Parse Classification** — reports the model that *actually answered* (Groq echoes it back
+   on the completion), so a rescued run logs the reserve model and sets
+   `used_reserve_model: true`. If both models failed it writes the Groq error into `note`
+   instead of a bare `unclassified`.
+
+To prefer a different model, edit the `PREFERRED` array in the **Pick Live Model** node — it
+degrades gracefully if that model is later retired.
+
+You can check live model IDs yourself at `GET https://api.groq.com/openai/v1/models`.
 
 ---
 
@@ -277,7 +295,7 @@ phone/IVR, or another app, expose it:
 
 | Symptom | Fix |
 |---|---|
-| `model_decommissioned` from Groq | The model was retired; update `model` in the HTTP node (see the model note above). |
+| `model_decommissioned` / `model_not_found` from Groq | Handled automatically — the reserve model picks it up and the row is flagged `used_reserve_model`. If BOTH fail, `note` carries the Groq error. Check **Pick Live Model** resolved a sensible model. |
 | HTTP node 401 / invalid API key | Header value must be `Bearer gsk_…` (keep the `Bearer ` prefix). |
 | Sheet row is blank / mis-aligned | Header row must match the field names exactly: `timestamp,name,type,area,contact,classification,note`. |
 | Google OAuth redirect error | Add `http://localhost:5678/rest/oauth2-credential/callback` as an authorized redirect URI in Google Cloud. |
